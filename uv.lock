@@ -42,6 +42,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "pydantic" },
+    { name = "python-dotenv" },
     { name = "typer" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -52,6 +53,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.168.3" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "pydantic", specifier = ">=2.14.4" },
+    { name = "python-dotenv", specifier = ">=1.2.4" },
     { name = "typer", specifier = ">=0.29.4" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.58.0" },
 ]
