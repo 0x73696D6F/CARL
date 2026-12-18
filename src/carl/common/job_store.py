@@ -1,0 +1,41 @@
+import threading
+from datetime import UTC, datetime
+
+from carl.common.schemas import Job
+
+
+class JobStore:
+    def __init__(self) -> None:
+        self._jobs: dict[str, Job] = {}
+        self._lock = threading.Lock()
+
+    def add(self, job: Job) -> None:
+        with self._lock:
+            self._jobs[job.job_id] = job
+
+    def get(self, job_id: str) -> Job | None:
+        with self._lock:
+            found = self._jobs.get(job_id)
+            if found:
+                return found.model_copy()
+            return None
+
+    def jobs_list(self) -> list[Job]:
+        with self._lock:
+            res: list[Job] = []
+            for j in self._jobs.values():
+                res.append(j.model_copy())
+            return res
+
+    def update(self, job_id: str, **fields) -> Job | None:
+        with self._lock:
+            found = self._jobs.get(job_id)
+            if found:
+                if not fields.keys() <= Job.model_fields.keys():
+                    raise ValueError("campo non valido")
+                updated = found.model_copy(
+                    update={**fields, "updated_at": datetime.now(UTC)}
+                )
+                self._jobs[job_id] = updated
+                return updated.model_copy()
+        return None
