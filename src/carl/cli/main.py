@@ -90,6 +90,7 @@ def list_jobs(as_json: Annotated[bool, typer.Option("--json", help="stampa json 
             _status(j["status"]),
             j["worker_id"] or "-",
             j["created_at"][:19].replace("T", " "),
+            j["updated_at"][:19].replace("T", " "),
         )
     console.print(table)
 

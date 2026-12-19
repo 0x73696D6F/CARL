@@ -21,6 +21,10 @@ class CreateJobResponse(BaseModel):
     job_id: str
     status: JobStatus
 
+class UpdateJobRequest(BaseModel):
+    job_id: str
+    status: JobStatus
+    exit_code: str
 
 class Job(BaseModel):
     job_id: str
