@@ -1,6 +1,7 @@
 import os
 import threading
-import uuid
+import time
+from contextlib import asynccontextmanager
 
 import docker
 import httpx
@@ -10,17 +11,50 @@ from rich.console import Console
 
 from carl.common.schemas import JobStatus, RunRequest
 
-app = FastAPI()
+ORCH_URL = os.getenv("CARL_URL", "http://localhost:8000")
+WORKER_PORT = int(os.environ.get("port", "8001"))
+MAX_ATTEMPTS = 4
+WAIT_TO_RETRY = 3
+
+
+@asynccontextmanager
+async def lifespan(app):
+    threading.Thread(target=_register, daemon=True).start()
+    yield
+    # shutdown: (opzionale) deregistrati
+
+
+app = FastAPI(lifespan=lifespan)
+
+
+def _register() -> None:
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            res = httpx.post(
+                f"{ORCH_URL}/workers/register",
+                json={"host": "http://localhost", "port": WORKER_PORT},
+                timeout=5.0,
+            )
+            res.raise_for_status()
+            app.state.worker_id = res.json()["worker_id"]
+            print(
+                f"[worker] Registrato (tentativo {attempt}). worker_id={res.json()['worker_id']}"
+            )
+            return
+        except httpx.HTTPError as exc:
+            print(
+                f"[worker] Registrazione fallita (tentativo {attempt}/{MAX_ATTEMPTS}): {exc}"
+            )
+            time.sleep(WAIT_TO_RETRY)
+    print(
+        "[worker] ATTENZIONE: registrazione abbandonata. Riavvia il worker quando l'orchestratore è su."
+    )
+
 
 console = Console()
 
-ORCH_URL = os.getenv("CARL_URL", "http://localhost:8000")
-
 client = docker.from_env()
 client.ping()
-
-worker_id = uuid.uuid1()
-
 
 type_to_docker = {
     "sleep": ("carl-workloads", ["python", "sleep_job.py"]),
@@ -39,7 +73,7 @@ def running_request(req: RunRequest):
             image,
             command,
             detach=True,
-            name=f"job-{req.job_id}",
+            name=f"job-{req.job_id[:8]}",
             labels={"job_id": req.job_id},
             environment={k.upper(): str(v) for k, v in req.params.items()},
         )
@@ -52,7 +86,7 @@ def running_request(req: RunRequest):
         raise HTTPException(500, f"errore Docker: {e.explanation}")
 
     threading.Thread(target=_watch, args=(container, req.job_id), daemon=True).start()
-    return {"worker_id": worker_id, "status": "accepted"}
+    return {"worker_id": app.state.worker_id, "status": "accepted"}
 
 
 def _watch(container, job_id: str) -> None:
@@ -61,8 +95,8 @@ def _watch(container, job_id: str) -> None:
     container.remove()
     try:
         res = httpx.request(
-            "PUT",
-            f"{ORCH_URL}/jobs",
+            "POST",
+            f"{ORCH_URL}/jobs/{job_id}",
             json={
                 "job_id": job_id,
                 "status": JobStatus.COMPLETED,

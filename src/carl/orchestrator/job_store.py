@@ -1,7 +1,7 @@
 import threading
 from datetime import UTC, datetime
 
-from carl.common.schemas import Job
+from carl.common.schemas import Job, JobStatus
 
 
 class JobStore:
@@ -39,3 +39,11 @@ class JobStore:
                 self._jobs[job_id] = updated
                 return updated.model_copy()
         return None
+
+    def count_running_jobs(self, worker_id: str) -> int:
+        count = 0
+        with self._lock:
+            for j in self._jobs.values():
+                if j.worker_id == worker_id and j.status == JobStatus.RUNNING:
+                    count += 1
+            return count
