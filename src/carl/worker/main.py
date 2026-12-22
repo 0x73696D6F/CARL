@@ -5,14 +5,18 @@ from contextlib import asynccontextmanager
 
 import docker
 import httpx
-from docker.errors import APIError, ImageNotFound
+from docker.errors import APIError, DockerException, ImageNotFound
+from docker.models.containers import Container
+from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from rich.console import Console
 
 from carl.common.schemas import JobStatus, RunRequest
 
+load_dotenv()
 ORCH_URL = os.getenv("CARL_URL", "http://localhost:8000")
-WORKER_PORT = int(os.environ.get("port", "8001"))
+HEARTBEAT_WAIT = float(os.getenv("HEARTBEAT_SECONDS", "60.0"))
+WORKER_PORT = int(os.environ.get("WORKER_PORT", "8001"))
 MAX_ATTEMPTS = 4
 WAIT_TO_RETRY = 3
 
@@ -21,35 +25,14 @@ WAIT_TO_RETRY = 3
 async def lifespan(app):
     threading.Thread(target=_register, daemon=True).start()
     yield
-    # shutdown: (opzionale) deregistrati
+    _deregister()
 
+
+# Cambiare il metodo per vedere i job running e spostare la logica
+# qua, su un get status o qualcosa del genere e restituirewo
+# len(client.containers.list(filters={"label": "job_id"}))
 
 app = FastAPI(lifespan=lifespan)
-
-
-def _register() -> None:
-    for attempt in range(1, MAX_ATTEMPTS + 1):
-        try:
-            res = httpx.post(
-                f"{ORCH_URL}/workers/register",
-                json={"host": "http://localhost", "port": WORKER_PORT},
-                timeout=5.0,
-            )
-            res.raise_for_status()
-            app.state.worker_id = res.json()["worker_id"]
-            print(
-                f"[worker] Registrato (tentativo {attempt}). worker_id={res.json()['worker_id']}"
-            )
-            return
-        except httpx.HTTPError as exc:
-            print(
-                f"[worker] Registrazione fallita (tentativo {attempt}/{MAX_ATTEMPTS}): {exc}"
-            )
-            time.sleep(WAIT_TO_RETRY)
-    print(
-        "[worker] ATTENZIONE: registrazione abbandonata. Riavvia il worker quando l'orchestratore è su."
-    )
-
 
 console = Console()
 
@@ -60,6 +43,47 @@ type_to_docker = {
     "sleep": ("carl-workloads", ["python", "sleep_job.py"]),
     "matrix": ("carl-workloads", ["python", "matrix_job.py"]),
 }
+
+
+def _register() -> None:
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        try:
+            print(WORKER_PORT)
+            res = httpx.post(
+                f"{ORCH_URL}/workers/register",
+                json={"host": "localhost", "port": WORKER_PORT},
+                timeout=5.0,
+            )
+            res.raise_for_status()
+            app.state.worker_id = res.json()["worker_id"]
+            print(
+                f"[worker] Registrato (tentativo {attempt}). worker_id={res.json()['worker_id']}"
+            )
+            threading.Thread(target=_send_heartbeat, daemon=True).start()
+            return
+        except httpx.HTTPError as exc:
+            print(
+                f"[worker] Registrazione fallita (tentativo {attempt}/{MAX_ATTEMPTS}): {exc}"
+            )
+            time.sleep(WAIT_TO_RETRY)
+    print(
+        "[worker] ATTENZIONE: registrazione abbandonata. Riavvia il worker quando l'orchestratore è su."
+    )
+
+def _deregister() -> None:
+    return
+
+def _send_heartbeat():
+    while True:
+        try:
+            res = httpx.post(
+                f"{ORCH_URL}/workers/{app.state.worker_id}/heartbeat",
+                timeout=5.0,
+            )
+            res.raise_for_status()
+        except httpx.HTTPError as exc:
+            print(f"HTTP ERROR: {exc}")
+        time.sleep(HEARTBEAT_WAIT)
 
 
 @app.post("/run")
@@ -89,23 +113,30 @@ def running_request(req: RunRequest):
     return {"worker_id": app.state.worker_id, "status": "accepted"}
 
 
-def _watch(container, job_id: str) -> None:
-    result = container.wait()
-    exit_code = result["StatusCode"]
-    container.remove()
+def _watch(container: Container, job_id: str) -> None:
     try:
-        res = httpx.request(
-            "POST",
-            f"{ORCH_URL}/jobs/{job_id}",
-            json={
-                "job_id": job_id,
-                "status": JobStatus.COMPLETED,
-                "exit_code": str(exit_code),
-            },
-        )
-        if res.is_error:
-            console.print(res.status_code, res.text)
-        res.raise_for_status()
-        console.print(res)
-    except httpx.HTTPError as ex:
-        console.print(ex)
+        result = container.wait()
+        exit_code = result["StatusCode"]
+        # error_message = result["Error"]
+        status = JobStatus.COMPLETED if exit_code == 0 else JobStatus.FAILED
+        container.remove()
+        try:
+            res = httpx.request(
+                "POST",
+                f"{ORCH_URL}/jobs/{job_id}",
+                json={
+                    "status": status,
+                    "exit_code": exit_code,
+                    "result": result,
+                    "error_message": "",
+                },
+                timeout=5.0,
+            )
+            if res.is_error:
+                console.print(res.status_code, res.text)
+            res.raise_for_status()
+            console.print(res)
+        except httpx.HTTPError as ex:
+            console.print(ex)
+    except DockerException:
+        console.print(container.logs())
