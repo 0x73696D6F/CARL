@@ -1,8 +1,14 @@
+import os
 import threading
 from datetime import UTC, datetime
 
+from dotenv import load_dotenv
+
 from carl.common.schemas import Worker, WorkerStatus
 
+load_dotenv()
+HEARTBEAT_WAIT = float(os.getenv("HEARTBEAT_SECONDS", "60.0"))
+TIME_FOR_DIE = HEARTBEAT_WAIT + 5.0
 
 class WorkerStore:
     def __init__(self) -> None:
@@ -28,9 +34,9 @@ class WorkerStore:
             return res
 
     def update(self, worker_id: str, **fields) -> Worker | None:
-        found = self._workers.get(worker_id)
-        if found:
-            with self._lock:
+        with self._lock:
+            found = self._workers.get(worker_id)
+            if found:
                 if not fields.keys() <= Worker.model_fields.keys():
                     raise ValueError("campo non valido")
                 updated = found.model_copy(update={**fields})
@@ -45,6 +51,23 @@ class WorkerStore:
                 if w.status == WorkerStatus.ACTIVE:
                     res.append(w.model_copy())
             return res
+
+    def is_active(self, worker_id: str | None) -> bool:
+        if worker_id is None:
+            return False
+        worker = self._workers.get(worker_id)
+        if worker:
+            return worker.status == WorkerStatus.ACTIVE
+        return False
+
+    def still_alive(self):
+        with self._lock:
+            for w in self._workers.values():
+                second = datetime.now(UTC) - w.last_heartbeat
+                if second.total_seconds() > TIME_FOR_DIE:
+                    self._workers[w.worker_id] = w.model_copy(
+                        update={"status": WorkerStatus.DEAD}
+                    )
 
     def touch(self, worker_id: str) -> Worker | None:
         with self._lock:

@@ -20,6 +20,8 @@ STATUS_COLORS = {
     "running": "cyan",
     "completed": "green",
     "failed": "red",
+    "active": "green",
+    "dead": "red",
 }
 
 def _status(s: str) -> str:
@@ -132,6 +134,28 @@ def get_job_status(
         lines.append(f"[bold red]Errore:[/]  {response['error_message']}")
     console.print(Panel("\n".join(lines), title=response["job_id"]))
 
+@app.command("workers")
+def get_workers(as_json: Annotated[bool, typer.Option("--json", help="stampa json grezzo")] = False):
+    response = _request("GET", "/workers")
+    if as_json:
+        console.print_json(data=response)
+        return
+
+    table = Table(title="Worker")
+    table.add_column("ID", style="dim", no_wrap=True)
+    table.add_column("Status")
+    table.add_column("host:port")
+    table.add_column("Created")
+    table.add_column("Heartbeat")
+    for j in response:
+        table.add_row(
+            j["worker_id"],            # per id abbreviato [:8]
+            _status(j["status"]),
+            f"{j["host"]}:{j["port"]}",
+            j["created_at"][:19].replace("T", " "),
+            j["last_heartbeat"][:19].replace("T", " "),
+        )
+    console.print(table)
 
 @app.callback()
 def main() -> None:
