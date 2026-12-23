@@ -1,6 +1,7 @@
 import os
 import threading
 import time
+import uuid
 from contextlib import asynccontextmanager
 
 import docker
@@ -48,7 +49,6 @@ type_to_docker = {
 def _register() -> None:
     for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
-            print(WORKER_PORT)
             res = httpx.post(
                 f"{ORCH_URL}/workers/register",
                 json={"host": "localhost", "port": WORKER_PORT},
@@ -70,8 +70,28 @@ def _register() -> None:
         "[worker] ATTENZIONE: registrazione abbandonata. Riavvia il worker quando l'orchestratore è su."
     )
 
+
 def _deregister() -> None:
-    return
+    try:
+        # for c in client.containers.list():
+        #     print(c.name)
+        #     c.stop()
+        # COMMENTATO PERCHE' avevo un problema con i container
+        # ma bastava rendere il loro nome univoco, cosi' posso lasciare correre il container
+        # decidere se si vuole comunque stoppare ( direi di no poiche' sui test ci metteva 10 secondi abbondanti
+        # per stoppare il container)
+
+        res = httpx.post(
+            f"{ORCH_URL}/workers/{app.state.worker_id}/deregister",
+            timeout=10.0,
+        )
+        print("MANDATO")
+        res.raise_for_status()
+        print(f"[worker] De-Registrato. worker_id={app.state.worker_id}")
+        return
+    except httpx.HTTPError as exc:
+        print(f"[worker] De-Registrazione fallita: {exc}")
+
 
 def _send_heartbeat():
     while True:
@@ -93,11 +113,13 @@ def running_request(req: RunRequest):
     try:
         image, command = type_to_docker[req.type]
 
+        name = str(uuid.uuid4())
+
         container = client.containers.run(
             image,
             command,
             detach=True,
-            name=f"job-{req.job_id[:8]}",
+            name=f"container-{name[:8]}",
             labels={"job_id": req.job_id},
             environment={k.upper(): str(v) for k, v in req.params.items()},
         )

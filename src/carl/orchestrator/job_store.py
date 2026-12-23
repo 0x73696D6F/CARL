@@ -48,10 +48,18 @@ class JobStore:
                     count += 1
             return count
 
+    def get_running_jobs(self, worker_id: str) -> list[Job]:
+        with self._lock:
+            jobs: list[Job] = []
+            for j in self._jobs.values():
+                if j.worker_id == worker_id and j.status == JobStatus.RUNNING:
+                    jobs.append(j.model_copy())
+            return jobs
+
     def pending_jobs(self) -> list[Job]:
         with self._lock:
             pending_jobs: list[Job] = []
             for j in self._jobs.values():
                 if j.status == JobStatus.PENDING:
-                    pending_jobs.appen(j.model_copy())
+                    pending_jobs.append(j.model_copy())
             return pending_jobs

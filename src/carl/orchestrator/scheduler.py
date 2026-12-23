@@ -1,6 +1,6 @@
 import threading
 
-from carl.common.schemas import JobStatus, Worker
+from carl.common.schemas import Job, JobStatus, Worker
 from carl.orchestrator.job_store import JobStore
 from carl.orchestrator.worker_store import WorkerStore
 
@@ -24,7 +24,7 @@ class Scheduler:
             if job.status != JobStatus.PENDING:
                 return None
 
-            self._worker_store.calc_active_workers_with_heartbeat()
+            self._worker_store.still_alive()
             active_workers = self._worker_store.workers_active()
             _min: int = self._max_jobs
             worker_min: Worker | None = None
@@ -43,11 +43,23 @@ class Scheduler:
             )
             return worker_min
 
-    def release(self, job_id: str) -> bool | None:
+    def release(self, job_id: str) -> Job | None:
         with self._lock:
             res = self._job_store.update(
-                job_id, {"status": JobStatus.PENDING, "worker_id": None}
+                job_id,
+                status=JobStatus.PENDING,
+                worker_id=None
             )
             if res is None:
                 return None
         return res
+
+    def release_worker_jobs(self, worker_id: str):
+        with self._lock:
+            running_job = self._job_store.get_running_jobs(worker_id)
+            for j in running_job:
+                self._job_store.update(
+                    j.job_id,
+                    status=JobStatus.PENDING,
+                    worker_id=None
+                )

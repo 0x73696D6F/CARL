@@ -37,13 +37,12 @@ class WorkerStore:
         with self._lock:
             found = self._workers.get(worker_id)
             if found:
-                with self._lock:
-                    if not fields.keys() <= Worker.model_fields.keys():
-                        raise ValueError("campo non valido")
-                    updated = found.model_copy(update={**fields})
-                    self._workers[worker_id] = updated
-                    return updated.model_copy()
-                return None
+                if not fields.keys() <= Worker.model_fields.keys():
+                    raise ValueError("campo non valido")
+                updated = found.model_copy(update={**fields})
+                self._workers[worker_id] = updated
+                return updated.model_copy()
+            return None
 
     def workers_active(self) -> list[Worker]:
         with self._lock:
@@ -61,7 +60,7 @@ class WorkerStore:
             return worker.status == WorkerStatus.ACTIVE
         return False
 
-    def calc_active_workers_with_heartbeat(self):
+    def still_alive(self):
         with self._lock:
             for w in self._workers.values():
                 second = datetime.now(UTC) - w.last_heartbeat
@@ -69,7 +68,6 @@ class WorkerStore:
                     self._workers[w.worker_id] = w.model_copy(
                         update={"status": WorkerStatus.DEAD}
                     )
-                    print(f"{w.worker_id} adesso e' considerato DEAD")
 
     def touch(self, worker_id: str) -> Worker | None:
         with self._lock:

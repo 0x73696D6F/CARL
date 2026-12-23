@@ -51,17 +51,20 @@ def modify_job(job_id: str, req: UpdateJobRequest, background_tasks: BackgroundT
         job_id,
         status=req.status,
         exit_code=req.exit_code,
-        result = req.result,
-        error_message = req.error_message,
+        result=req.result,
+        error_message=req.error_message,
     )
     if res is None:
         raise HTTPException(status_code=404, detail="job not found")
     background_tasks.add_task(_run_pending_jobs)
 
+
 def _run_pending_jobs():
     pending_jobs = job_store.pending_jobs()
     for j in pending_jobs:
-        if not _dispatch(j): break
+        if not _dispatch(j):
+            break
+
 
 @app.post("/jobs", response_model=CreateJobResponse, status_code=201)
 def post_jobs(req: CreateJobRequest, background_tasks: BackgroundTasks):
@@ -82,7 +85,7 @@ def post_jobs(req: CreateJobRequest, background_tasks: BackgroundTasks):
 
 
 def _dispatch(job: Job) -> DispatchStatus:
-    worker_store.calc_active_workers_with_heartbeat()
+    worker_store.still_alive()
     worker = scheduler.reserve(job.job_id)
     if worker is None:
         console.print("WORKER IS NONE")
@@ -92,9 +95,9 @@ def _dispatch(job: Job) -> DispatchStatus:
             "POST",
             f"http://{worker.host}:{worker.port}/run",
             json={
-                    "job_id": job.job_id,
-                    "type": job.type,
-                    "params": job.params,
+                "job_id": job.job_id,
+                "type": job.type,
+                "params": job.params,
             },
             timeout=5.0,
         )
@@ -107,8 +110,11 @@ def _dispatch(job: Job) -> DispatchStatus:
         scheduler.release(job.job_id)
     except httpx.HTTPStatusError as ex:
         err_console.print(ex)
-        job_store.update(job.job_id, status=JobStatus.FAILED, error_message=ex.response.text)
+        job_store.update(
+            job.job_id, status=JobStatus.FAILED, error_message=ex.response.text
+        )
     return DispatchStatus.JOB_FAILED
+
 
 @app.post("/workers/register", response_model=CreateWorkerResponse, status_code=201)
 def register_worker(req: CreateWorker, background_tasks: BackgroundTasks):
@@ -126,12 +132,20 @@ def register_worker(req: CreateWorker, background_tasks: BackgroundTasks):
     background_tasks.add_task(_run_pending_jobs)
     return {"worker_id": worker_id, "status": WorkerStatus.ACTIVE}
 
-@app.get("/workers", response_model=list[Worker])
+
+@app.get("/workers", response_model=list[Worker], status_code=200)
 def get_workers():
     return worker_store.workers_list()
 
 
-@app.post("/workers/{worker_id}/heartbeat")
+@app.post("/workers/{worker_id}/deregister", status_code=204)
+def deregister(worker_id: str):
+    print("ARRIVATO")
+    worker_store.update(worker_id, status=WorkerStatus.DEAD)
+    scheduler.release_worker_jobs(worker_id)
+
+
+@app.post("/workers/{worker_id}/heartbeat", status_code=204)
 def update_heartbeat(worker_id: str):
     worker = worker_store.touch(worker_id)
     if worker is None:
