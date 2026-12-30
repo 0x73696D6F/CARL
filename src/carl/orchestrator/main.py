@@ -85,10 +85,12 @@ def post_jobs(req: CreateJobRequest, background_tasks: BackgroundTasks):
 
 
 def _dispatch(job: Job) -> DispatchStatus:
-    worker_store.still_alive()
+    # worker_store.still_alive()
+    # Prima di fare il reserve -> Prendo worker attivi, prendo i job running da /status per ogni worker
+    # Calcolo quale dei worker chiamare e faccio il reserve ?
+    # Se ho tanti worker non funziona troppo bene
     worker = scheduler.reserve(job.job_id)
     if worker is None:
-        console.print("WORKER IS NONE")
         return DispatchStatus.NO_CAPACITY
     try:
         res = httpx.request(
@@ -102,8 +104,7 @@ def _dispatch(job: Job) -> DispatchStatus:
             timeout=5.0,
         )
         res.raise_for_status()
-        res_dict = res.json()
-        console.print(res_dict)
+        console.print(f"[Orchestrator]: Job {job.job_id[:8]} accepted by Worker {res.json()['worker_id']}")
         return DispatchStatus.DISPATCHED
     except httpx.ConnectError as ex:
         err_console.print(ex)
@@ -140,7 +141,7 @@ def get_workers():
 
 @app.post("/workers/{worker_id}/deregister", status_code=204)
 def deregister(worker_id: str):
-    print("ARRIVATO")
+    console.print(f"[Orchestrator]: Worker {worker_id} is de-registered")
     worker_store.update(worker_id, status=WorkerStatus.DEAD)
     scheduler.release_worker_jobs(worker_id)
 
@@ -151,5 +152,5 @@ def update_heartbeat(worker_id: str):
     if worker is None:
         raise HTTPException(status_code=404, detail="Worker not found")
     console.print(
-        f"worker-{worker.worker_id} -- last_heartbeat:{worker.last_heartbeat}"
+        f"[Orchestrator] worker-{worker.worker_id} -- last_heartbeat:{worker.last_heartbeat}"
     )

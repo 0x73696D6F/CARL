@@ -9,7 +9,7 @@ import httpx
 from docker.errors import APIError, DockerException, ImageNotFound
 from docker.models.containers import Container
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from rich.console import Console
 
 from carl.common.schemas import JobStatus, RunRequest
@@ -28,10 +28,6 @@ async def lifespan(app):
     yield
     _deregister()
 
-
-# Cambiare il metodo per vedere i job running e spostare la logica
-# qua, su un get status o qualcosa del genere e restituirewo
-# len(client.containers.list(filters={"label": "job_id"}))
 
 app = FastAPI(lifespan=lifespan)
 
@@ -56,41 +52,32 @@ def _register() -> None:
             )
             res.raise_for_status()
             app.state.worker_id = res.json()["worker_id"]
-            print(
+            console.print(
                 f"[worker] Registrato (tentativo {attempt}). worker_id={res.json()['worker_id']}"
             )
             threading.Thread(target=_send_heartbeat, daemon=True).start()
             return
         except httpx.HTTPError as exc:
-            print(
+            console.print(
                 f"[worker] Registrazione fallita (tentativo {attempt}/{MAX_ATTEMPTS}): {exc}"
             )
             time.sleep(WAIT_TO_RETRY)
-    print(
+    console.print(
         "[worker] ATTENZIONE: registrazione abbandonata. Riavvia il worker quando l'orchestratore è su."
     )
 
 
 def _deregister() -> None:
     try:
-        # for c in client.containers.list():
-        #     print(c.name)
-        #     c.stop()
-        # COMMENTATO PERCHE' avevo un problema con i container
-        # ma bastava rendere il loro nome univoco, cosi' posso lasciare correre il container
-        # decidere se si vuole comunque stoppare ( direi di no poiche' sui test ci metteva 10 secondi abbondanti
-        # per stoppare il container)
-
         res = httpx.post(
             f"{ORCH_URL}/workers/{app.state.worker_id}/deregister",
             timeout=10.0,
         )
-        print("MANDATO")
         res.raise_for_status()
-        print(f"[worker] De-Registrato. worker_id={app.state.worker_id}")
+        console.print(f"[worker] de-registered. worker_id={app.state.worker_id}")
         return
     except httpx.HTTPError as exc:
-        print(f"[worker] De-Registrazione fallita: {exc}")
+        console.print(f"[worker] de-registered : {exc}")
 
 
 def _send_heartbeat():
@@ -102,19 +89,18 @@ def _send_heartbeat():
             )
             res.raise_for_status()
         except httpx.HTTPError as exc:
-            print(f"HTTP ERROR: {exc}")
+            console.print(f"HTTP ERROR: {exc}")
         time.sleep(HEARTBEAT_WAIT)
 
 
 @app.post("/run")
-def running_request(req: RunRequest):
+def running_request(req: RunRequest, background_task: BackgroundTasks):
     if req.type not in type_to_docker:
         raise HTTPException(400, f"type sconosciuto: {req.type}")
     try:
         image, command = type_to_docker[req.type]
 
         name = str(uuid.uuid4())
-
         container = client.containers.run(
             image,
             command,
@@ -123,23 +109,28 @@ def running_request(req: RunRequest):
             labels={"job_id": req.job_id},
             environment={k.upper(): str(v) for k, v in req.params.items()},
         )
-
     except ImageNotFound:
         raise HTTPException(
             500, "immagine carl-workloads non trovata, esegui docker build"
         )
     except APIError as e:
+        console.print(e.explanation)
         raise HTTPException(500, f"errore Docker: {e.explanation}")
-
     threading.Thread(target=_watch, args=(container, req.job_id), daemon=True).start()
     return {"worker_id": app.state.worker_id, "status": "accepted"}
+
+
+@app.get("/status")
+def running_jobs():
+    return len(client.containers.list())
 
 
 def _watch(container: Container, job_id: str) -> None:
     try:
         result = container.wait()
         exit_code = result["StatusCode"]
-        # error_message = result["Error"]
+        logs = container.logs().decode(errors="replace")
+        error_message = None if exit_code == 0 else logs[-2000:]
         status = JobStatus.COMPLETED if exit_code == 0 else JobStatus.FAILED
         container.remove()
         try:
@@ -150,7 +141,7 @@ def _watch(container: Container, job_id: str) -> None:
                     "status": status,
                     "exit_code": exit_code,
                     "result": result,
-                    "error_message": "",
+                    "error_message": error_message,
                 },
                 timeout=5.0,
             )
