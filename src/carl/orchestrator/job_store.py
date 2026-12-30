@@ -1,5 +1,6 @@
 import threading
-from datetime import UTC, datetime
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from carl.common.schemas import Job, JobStatus
 
@@ -34,7 +35,7 @@ class JobStore:
                 if not fields.keys() <= Job.model_fields.keys():
                     raise ValueError("campo non valido")
                 updated = found.model_copy(
-                    update={**fields, "updated_at": datetime.now(UTC)}
+                    update={**fields, "updated_at": datetime.now(ZoneInfo("Europe/Rome"))}
                 )
                 self._jobs[job_id] = updated
                 return updated.model_copy()
@@ -47,3 +48,19 @@ class JobStore:
                 if j.worker_id == worker_id and j.status == JobStatus.RUNNING:
                     count += 1
             return count
+
+    def get_running_jobs(self, worker_id: str) -> list[Job]:
+        with self._lock:
+            jobs: list[Job] = []
+            for j in self._jobs.values():
+                if j.worker_id == worker_id and j.status == JobStatus.RUNNING:
+                    jobs.append(j.model_copy())
+            return jobs
+
+    def pending_jobs(self) -> list[Job]:
+        with self._lock:
+            pending_jobs: list[Job] = []
+            for j in self._jobs.values():
+                if j.status == JobStatus.PENDING:
+                    pending_jobs.append(j.model_copy())
+            return pending_jobs

@@ -18,5 +18,14 @@ c = [[sum(x * y for x, y in zip(row, col)) for col in bt] for row in a]
 elapsed = time.perf_counter() - start
 
 trace = sum(c[i][i] for i in range(n))
-print(json.dumps({"job": "matrix", "size": n, "seed": seed,
-                  "trace": round(trace, 4), "seconds": round(elapsed, 2)}))
+print(
+    json.dumps(
+        {
+            "job": "matrix",
+            "size": n,
+            "seed": seed,
+            "trace": round(trace, 4),
+            "seconds": round(elapsed, 2),
+        }
+    )
+)

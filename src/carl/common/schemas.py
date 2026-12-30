@@ -5,6 +5,12 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
+class DispatchStatus(str, Enum):
+    DISPATCHED = "dispatched"
+    NO_CAPACITY = "no_capacity"
+    JOB_FAILED = "job_failed"
+
+
 class JobStatus(str, Enum):
     PENDING = "pending"
     RUNNING = "running"
@@ -21,10 +27,13 @@ class CreateJobResponse(BaseModel):
     job_id: str
     status: JobStatus
 
+
 class UpdateJobRequest(BaseModel):
-    job_id: str
     status: JobStatus
-    exit_code: str
+    exit_code: int
+    result: Any | None = None
+    error_message: str | None = None
+
 
 class Job(BaseModel):
     job_id: str
