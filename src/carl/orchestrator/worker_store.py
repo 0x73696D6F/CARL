@@ -1,6 +1,7 @@
 import os
 import threading
-from datetime import UTC, datetime
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 
@@ -9,6 +10,7 @@ from carl.common.schemas import Worker, WorkerStatus
 load_dotenv()
 HEARTBEAT_WAIT = float(os.getenv("HEARTBEAT_SECONDS", "60.0"))
 TIME_FOR_DIE = HEARTBEAT_WAIT + 5.0
+
 
 class WorkerStore:
     def __init__(self) -> None:
@@ -63,7 +65,7 @@ class WorkerStore:
     def still_alive(self):
         with self._lock:
             for w in self._workers.values():
-                second = datetime.now(UTC) - w.last_heartbeat
+                second = datetime.now(ZoneInfo("Europe/Rome")) - w.last_heartbeat
                 if second.total_seconds() > TIME_FOR_DIE:
                     self._workers[w.worker_id] = w.model_copy(
                         update={"status": WorkerStatus.DEAD}
@@ -75,7 +77,7 @@ class WorkerStore:
             if found:
                 touched = found.model_copy(
                     update={
-                        "last_heartbeat": datetime.now(UTC),
+                        "last_heartbeat": datetime.now(ZoneInfo("Europe/Rome")),
                         "status": WorkerStatus.ACTIVE,
                     }
                 )

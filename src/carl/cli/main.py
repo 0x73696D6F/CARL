@@ -24,8 +24,10 @@ STATUS_COLORS = {
     "dead": "red",
 }
 
+
 def _status(s: str) -> str:
     return f"[{STATUS_COLORS.get(s, 'white')}]{s}[/]"
+
 
 def _request(method: str, path: str, data: dict[str, Any] | None = None):
     try:
@@ -73,7 +75,9 @@ app = typer.Typer()
 
 
 @app.command("list")
-def list_jobs(as_json: Annotated[bool, typer.Option("--json", help="stampa json grezzo")] = False):
+def list_jobs(
+    as_json: Annotated[bool, typer.Option("--json", help="stampa json grezzo")] = False,
+):
     response = _request("GET", "/jobs")
     if as_json:
         console.print_json(data=response)
@@ -87,7 +91,7 @@ def list_jobs(as_json: Annotated[bool, typer.Option("--json", help="stampa json 
     table.add_column("Created")
     for j in response:
         table.add_row(
-            j["job_id"],            # per id abbreviato [:8]
+            j["job_id"],
             j["type"],
             _status(j["status"]),
             j["worker_id"] or "-",
@@ -108,7 +112,9 @@ def create_job(
     response = _request(
         "POST", "/jobs", {"type": job_type, "params": _parse_param(params)}
     )
-    console.print(f"[green]✓[/] Job creato: [bold]{response['job_id']}[/] ({_status(response['status'])})")
+    console.print(
+        f"[green]✓[/] Job creato: [bold]{response['job_id']}[/] ({_status(response['status'])})"
+    )
 
 
 @app.command("status")
@@ -134,8 +140,11 @@ def get_job_status(
         lines.append(f"[bold red]Errore:[/]  {response['error_message']}")
     console.print(Panel("\n".join(lines), title=response["job_id"]))
 
+
 @app.command("workers")
-def get_workers(as_json: Annotated[bool, typer.Option("--json", help="stampa json grezzo")] = False):
+def get_workers(
+    as_json: Annotated[bool, typer.Option("--json", help="stampa json grezzo")] = False,
+):
     response = _request("GET", "/workers")
     if as_json:
         console.print_json(data=response)
@@ -149,13 +158,14 @@ def get_workers(as_json: Annotated[bool, typer.Option("--json", help="stampa jso
     table.add_column("Heartbeat")
     for j in response:
         table.add_row(
-            j["worker_id"],            # per id abbreviato [:8]
+            j["worker_id"],
             _status(j["status"]),
-            f"{j["host"]}:{j["port"]}",
+            f"{j['host']}:{j['port']}",
             j["created_at"][:19].replace("T", " "),
             j["last_heartbeat"][:19].replace("T", " "),
         )
     console.print(table)
+
 
 @app.callback()
 def main() -> None:

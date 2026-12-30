@@ -1,5 +1,6 @@
 import threading
-from datetime import UTC, datetime
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from carl.common.schemas import Job, JobStatus
 
@@ -34,7 +35,7 @@ class JobStore:
                 if not fields.keys() <= Job.model_fields.keys():
                     raise ValueError("campo non valido")
                 updated = found.model_copy(
-                    update={**fields, "updated_at": datetime.now(UTC)}
+                    update={**fields, "updated_at": datetime.now(ZoneInfo("Europe/Rome"))}
                 )
                 self._jobs[job_id] = updated
                 return updated.model_copy()

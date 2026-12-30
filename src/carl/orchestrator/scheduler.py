@@ -46,9 +46,7 @@ class Scheduler:
     def release(self, job_id: str) -> Job | None:
         with self._lock:
             res = self._job_store.update(
-                job_id,
-                status=JobStatus.PENDING,
-                worker_id=None
+                job_id, status=JobStatus.PENDING, worker_id=None
             )
             if res is None:
                 return None
@@ -59,7 +57,5 @@ class Scheduler:
             running_job = self._job_store.get_running_jobs(worker_id)
             for j in running_job:
                 self._job_store.update(
-                    j.job_id,
-                    status=JobStatus.PENDING,
-                    worker_id=None
+                    j.job_id, status=JobStatus.PENDING, worker_id=None
                 )

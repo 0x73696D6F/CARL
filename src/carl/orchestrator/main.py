@@ -1,5 +1,6 @@
 import uuid
-from datetime import UTC, datetime
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import BackgroundTasks, FastAPI, HTTPException
@@ -31,13 +32,15 @@ console = Console()
 err_console = Console(stderr=True)
 app = FastAPI()
 
+PRINT = "[bold #fff900] \\[Orchestrator] [/]"
 
-@app.get("/jobs", response_model=list[Job])
+
+@app.get("/jobs", response_model=list[Job], status_code=200)
 def get_jobs():
     return job_store.jobs_list()
 
 
-@app.get("/jobs/{job_id}", response_model=Job)
+@app.get("/jobs/{job_id}", response_model=Job, status_code=200)
 def get_job(job_id: str):
     search = job_store.get(job_id)
     if search is None:
@@ -69,8 +72,7 @@ def _run_pending_jobs():
 @app.post("/jobs", response_model=CreateJobResponse, status_code=201)
 def post_jobs(req: CreateJobRequest, background_tasks: BackgroundTasks):
     job_id = str(uuid.uuid4())
-    now = datetime.now(UTC)
-    console.print(req.params)
+    now = datetime.now(ZoneInfo("Europe/Rome"))
     new_job = Job(
         job_id=job_id,
         type=req.type,
@@ -88,7 +90,6 @@ def _dispatch(job: Job) -> DispatchStatus:
     worker_store.still_alive()
     worker = scheduler.reserve(job.job_id)
     if worker is None:
-        console.print("WORKER IS NONE")
         return DispatchStatus.NO_CAPACITY
     try:
         res = httpx.request(
@@ -102,14 +103,20 @@ def _dispatch(job: Job) -> DispatchStatus:
             timeout=5.0,
         )
         res.raise_for_status()
-        res_dict = res.json()
-        console.print(res_dict)
+        console.print(f"{PRINT} Assegnato al worker: {res.json()['worker_id']}")
         return DispatchStatus.DISPATCHED
-    except httpx.ConnectError as ex:
-        err_console.print(ex)
+    except httpx.ConnectError:
+        err_console.print(
+            f"{PRINT} [bold red]✗[/] Server non raggiungibile http://{worker.host}:{worker.port}"
+        )
         scheduler.release(job.job_id)
     except httpx.HTTPStatusError as ex:
-        err_console.print(ex)
+        if ex.response.status_code == 404:
+            err_console.print("{PRINT} [bold red]✗[/] Worker non trovato")
+        else:
+            err_console.print(
+                f"{PRINT} [bold red]✗[/] Errore {ex.response.status_code}: {ex.response.text}"
+            )
         job_store.update(
             job.job_id, status=JobStatus.FAILED, error_message=ex.response.text
         )
@@ -119,7 +126,7 @@ def _dispatch(job: Job) -> DispatchStatus:
 @app.post("/workers/register", response_model=CreateWorkerResponse, status_code=201)
 def register_worker(req: CreateWorker, background_tasks: BackgroundTasks):
     worker_id = str(uuid.uuid4())
-    now = datetime.now(UTC)
+    now = datetime.now(ZoneInfo("Europe/Rome"))
     new_worker = Worker(
         worker_id=worker_id,
         status=WorkerStatus.ACTIVE,
@@ -138,18 +145,17 @@ def get_workers():
     return worker_store.workers_list()
 
 
-@app.post("/workers/{worker_id}/deregister", status_code=204)
+@app.post("/workers/{worker_id}/deregister", status_code=200)
 def deregister(worker_id: str):
-    print("ARRIVATO")
     worker_store.update(worker_id, status=WorkerStatus.DEAD)
     scheduler.release_worker_jobs(worker_id)
 
 
-@app.post("/workers/{worker_id}/heartbeat", status_code=204)
+@app.post("/workers/{worker_id}/heartbeat", status_code=200)
 def update_heartbeat(worker_id: str):
     worker = worker_store.touch(worker_id)
     if worker is None:
         raise HTTPException(status_code=404, detail="Worker not found")
     console.print(
-        f"worker-{worker.worker_id} -- last_heartbeat:{worker.last_heartbeat}"
+        f"{PRINT} worker-{worker.worker_id} -- last_heartbeat:{worker.last_heartbeat}"
     )

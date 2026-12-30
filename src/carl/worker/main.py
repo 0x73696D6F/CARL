@@ -21,6 +21,7 @@ WORKER_PORT = int(os.environ.get("WORKER_PORT", "8001"))
 MAX_ATTEMPTS = 4
 WAIT_TO_RETRY = 3
 
+PRINT = "[bold #00ff00]\\[worker][/]"
 
 @asynccontextmanager
 async def lifespan(app):
@@ -29,13 +30,10 @@ async def lifespan(app):
     _deregister()
 
 
-# Cambiare il metodo per vedere i job running e spostare la logica
-# qua, su un get status o qualcosa del genere e restituirewo
-# len(client.containers.list(filters={"label": "job_id"}))
-
 app = FastAPI(lifespan=lifespan)
 
 console = Console()
+err_console = Console(stderr=True)
 
 client = docker.from_env()
 client.ping()
@@ -56,41 +54,37 @@ def _register() -> None:
             )
             res.raise_for_status()
             app.state.worker_id = res.json()["worker_id"]
-            print(
-                f"[worker] Registrato (tentativo {attempt}). worker_id={res.json()['worker_id']}"
+            console.print(
+                f"{PRINT} Registrato (tentativo {attempt}). worker_id={app.state.worker_id}"
             )
             threading.Thread(target=_send_heartbeat, daemon=True).start()
             return
         except httpx.HTTPError as exc:
-            print(
-                f"[worker] Registrazione fallita (tentativo {attempt}/{MAX_ATTEMPTS}): {exc}"
+            err_console.print(
+                f"{PRINT} [bold red]✗[/] HTTP Exception {exc.request.url} - {exc}"
+            )
+            console.print(
+                f"{PRINT} Registrazione fallita (tentativo {attempt}/{MAX_ATTEMPTS}): {exc}"
             )
             time.sleep(WAIT_TO_RETRY)
-    print(
-        "[worker] ATTENZIONE: registrazione abbandonata. Riavvia il worker quando l'orchestratore è su."
+    console.print(
+        f"{PRINT} ATTENZIONE: registrazione abbandonata. Riavvia il worker quando l'orchestratore è su."
     )
 
 
 def _deregister() -> None:
     try:
-        # for c in client.containers.list():
-        #     print(c.name)
-        #     c.stop()
-        # COMMENTATO PERCHE' avevo un problema con i container
-        # ma bastava rendere il loro nome univoco, cosi' posso lasciare correre il container
-        # decidere se si vuole comunque stoppare ( direi di no poiche' sui test ci metteva 10 secondi abbondanti
-        # per stoppare il container)
-
         res = httpx.post(
             f"{ORCH_URL}/workers/{app.state.worker_id}/deregister",
             timeout=10.0,
         )
-        print("MANDATO")
         res.raise_for_status()
-        print(f"[worker] De-Registrato. worker_id={app.state.worker_id}")
+        console.print(f"{PRINT} De-Registrato. worker_id={app.state.worker_id}")
         return
     except httpx.HTTPError as exc:
-        print(f"[worker] De-Registrazione fallita: {exc}")
+        err_console.print(
+            f"{PRINT} De-Registrazione fallita: [bold red]x[/] HTTP exception  {exc.request.url} - {exc}"
+        )
 
 
 def _send_heartbeat():
@@ -102,11 +96,13 @@ def _send_heartbeat():
             )
             res.raise_for_status()
         except httpx.HTTPError as exc:
-            print(f"HTTP ERROR: {exc}")
+            err_console.print(
+                f"{PRINT} [bold red]x[/] HTTP exception  {exc.request.url} - {exc}"
+            )
         time.sleep(HEARTBEAT_WAIT)
 
 
-@app.post("/run")
+@app.post("/run", status_code=201)
 def running_request(req: RunRequest):
     if req.type not in type_to_docker:
         raise HTTPException(400, f"type sconosciuto: {req.type}")
@@ -139,7 +135,8 @@ def _watch(container: Container, job_id: str) -> None:
     try:
         result = container.wait()
         exit_code = result["StatusCode"]
-        # error_message = result["Error"]
+        logs = container.logs().decode(errors="replace")
+        error_message = None if exit_code == 0 else logs[-2000:]
         status = JobStatus.COMPLETED if exit_code == 0 else JobStatus.FAILED
         container.remove()
         try:
@@ -150,15 +147,17 @@ def _watch(container: Container, job_id: str) -> None:
                     "status": status,
                     "exit_code": exit_code,
                     "result": result,
-                    "error_message": "",
+                    "error_message": error_message,
                 },
                 timeout=5.0,
             )
             if res.is_error:
-                console.print(res.status_code, res.text)
+                err_console.print(res.status_code, res.text)
             res.raise_for_status()
             console.print(res)
         except httpx.HTTPError as ex:
-            console.print(ex)
+            err_console.print(
+                f"{PRINT} [bold red]x[/] HTTP Exception: {ex.request.url} - {ex}"
+            )
     except DockerException:
-        console.print(container.logs())
+        err_console.print(container.logs())
